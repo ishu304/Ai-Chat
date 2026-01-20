@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+<title>My AI Assistant</title>
+<link rel="icon" type="image/png" href="logo.png">
+
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, Arial;
+  background: #343541;
+  color: #ececf1;
+  display: flex;
+  height: 100vh;
+}
+
+/* Sidebar */
+.sidebar {
+  width: 240px;
+  background: #202123;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.brand { text-align:center; }
+.brand img { width:60px; border-radius:12px; }
+.brand div { margin-top:6px; font-weight:700; }
+.sidebar button {
+  background:#343541; border:none; color:white;
+  padding:12px; border-radius:6px; cursor:pointer;
+}
+.sidebar button:hover { background:#40414f; }
+
+/* Chat */
+.chat { flex:1; display:flex; flex-direction:column; }
+.messages { flex:1; padding:15px; overflow-y:auto; }
+.msg {
+  max-width:800px; margin:0 auto 18px;
+  line-height:1.6; white-space:pre-wrap;
+}
+.user { color:#fff; }
+.ai { color:#d1d5db; }
+
+/* Code */
+pre {
+  background:#1e1e1e; padding:12px; border-radius:8px;
+  overflow-x:auto; position:relative;
+}
+.copy-btn {
+  position:absolute; top:6px; right:6px;
+  background:#444; color:white; border:none;
+  padding:4px 8px; border-radius:5px; cursor:pointer;
+  font-size:12px;
+}
+
+/* Input */
+.input-box {
+  padding:12px; border-top:1px solid #555;
+  display:flex; gap:8px; align-items:center;
+}
+textarea {
+  flex:1; background:#40414f; color:white;
+  border:none; resize:none; padding:12px;
+  border-radius:8px; font-size:15px;
+}
+textarea:focus { outline:none; }
+
+.btn {
+  border:none; border-radius:8px; cursor:pointer;
+  padding:0 14px; height:44px; font-size:18px;
+}
+.send-btn { background:#10a37f; color:white; }
+.mic-btn { background:#2563eb; color:white; }
+.typing { font-size:13px; opacity:.65; padding:8px 20px 0; }
+
+/* Mobile */
+@media (max-width:768px){ .sidebar{display:none;} }
+</style>
+</head>
+
+<body>
+
+<!-- SIDEBAR -->
+<div class="sidebar">
+  <div class="brand">
+    <img src="logo.png" alt="Logo">
+    <div>My AI</div>
+  </div>
+  <button onclick="newChat()">➕ New Chat</button>
+</div>
+
+<!-- CHAT -->
+<div class="chat">
+  <div class="messages" id="messages"></div>
+  <div class="typing" id="typing" style="display:none;">AI typing…</div>
+
+  <div class="input-box">
+    <button class="btn mic-btn" onclick="startVoice()">🎤</button>
+    <textarea id="input" rows="2"
+      placeholder="Type or speak… (Enter = send, Shift+Enter = new line)">
+    </textarea>
+    <button class="btn send-btn" onclick="send()">➤</button>
+  </div>
+</div>
+
+<script>
+/* ===== CONFIG ===== */
+const BACKEND_CHAT_URL = "http://localhost:8080/chat";
+const APP_TOKEN = "123456";
+
+/* ===== STATE ===== */
+const messagesDiv = document.getElementById("messages");
+const input = document.getElementById("input");
+const typing = document.getElementById("typing");
+let conversation = [];
+
+/* ===== HELPERS ===== */
+function escapeHtml(str){
+  return str.replace(/[&<>"']/g,m=>(
+    {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[m]
+  ));
+}
+function formatText(text){
+  if(text.includes("```")){
+    return text.replace(/```([\s\S]*?)```/g,(_,code)=>
+      `<pre><button class="copy-btn" onclick="copyCode(this)">Copy</button><code>${escapeHtml(code)}</code></pre>`
+    );
+  }
+  return escapeHtml(text);
+}
+function add(role,text){
+  const div=document.createElement("div");
+  div.className="msg "+role;
+  div.innerHTML=formatText(text)+(role==="ai"
+    ? ` <button onclick="speak(${JSON.stringify(text)})">🔊</button>`:"");
+  messagesDiv.appendChild(div);
+  messagesDiv.scrollTop=messagesDiv.scrollHeight;
+}
+function copyCode(btn){
+  const code=btn.nextElementSibling.innerText;
+  navigator.clipboard.writeText(code);
+  btn.innerText="Copied!";
+  setTimeout(()=>btn.innerText="Copy",1000);
+}
+
+/* ===== VOICE INPUT (STT) ===== */
+let recognition;
+function startVoice(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR){ alert("Voice input not supported"); return; }
+  recognition = new SR();
+  recognition.lang = detectLang();
+  recognition.onresult = e => {
+    input.value += e.results[0][0].transcript;
+  };
+  recognition.start();
+}
+
+/* ===== VOICE OUTPUT (TTS) ===== */
+function speak(text){
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = detectLang(text);
+  speechSynthesis.speak(u);
+}
+
+/* Detect language roughly */
+function detectLang(text=""){
+  const hindi = /[\u0900-\u097F]/.test(text || input.value);
+  return hindi ? "hi-IN" : "en-US";
+}
+
+/* ===== SEND ===== */
+async function send(){
+  const text=input.value.trim();
+  if(!text) return;
+  input.value="";
+  add("user",text);
+  conversation.push({role:"user",content:text});
+  typing.style.display="block";
+
+  try{
+    const res=await fetch(BACKEND_CHAT_URL,{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json",
+        "x-app-token":APP_TOKEN
+      },
+      body:JSON.stringify({
+        messages:[
+          {
+            role:"system",
+            content:"Reply in the same language as the user (Hindi or English). Readable, clear. Wrap code in triple backticks."
+          },
+          ...conversation
+        ]
+      })
+    });
+    const data=await res.json();
+    typing.style.display="none";
+    const reply=data.reply||"Error";
+    add("ai",reply);
+    conversation.push({role:"assistant",content:reply});
+  }catch(e){
+    typing.style.display="none";
+    add("ai","Error: backend not reachable.");
+  }
+}
+
+/* Enter send */
+input.addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&!e.shiftKey){
+    e.preventDefault(); send();
+  }
+});
+
+function newChat(){
+  conversation=[];
+  messagesDiv.innerHTML="";
+  add("ai","Hello! Speak or type in English or Hindi.");
+}
+
+/* Welcome */
+add("ai","Hello! 🎤 बोलकर या लिखकर पूछ सकते हैं. I can read answers aloud 🔊");
+</script>
+
+</body>
+</html>
